@@ -470,7 +470,7 @@ export const useStore = create<StoreState>()(
           focus: { ...s.focus, activities: s.focus.activities.map((x) => (x.id === id ? { ...x, archived: true } : x)) },
         })),
 
-      focusSetDayStart: (h) => set((s) => ({ focus: { ...s.focus, dayStartHour: clamp(Math.round(h), 0, 12) } })),
+      focusSetDayStart: (h) => set((s) => ({ focus: { ...s.focus, dayStartHour: clamp(Math.round(h), 0, 23) } })),
 
       focusSetSide: (side) => set((s) => ({ focus: { ...s.focus, side } })),
 

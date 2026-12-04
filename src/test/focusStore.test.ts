@@ -177,6 +177,10 @@ describe('focus store', () => {
     expect(focus().activities[3].archived).toBe(true);
     A().focusSetDayStart(6);
     expect(focus().dayStartHour).toBe(6);
+    A().focusSetDayStart(22);
+    expect(focus().dayStartHour).toBe(22);
+    A().focusSetDayStart(30);
+    expect(focus().dayStartHour).toBe(23);
     A().focusSetSide('timer');
     expect(focus().side).toBe('timer');
   });
