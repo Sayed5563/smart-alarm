@@ -10,3 +10,9 @@ node_modules/.tmp
 .playwright-mcp
 shots
 smart-alarm
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+
+# brainstorming mockups (local only)
+.superpowers/

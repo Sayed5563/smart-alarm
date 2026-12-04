@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useStore } from '@/store/useStore';
 import { DEFAULT_SETTINGS } from '@/data/defaults';
 import { prepareSave } from '@/utils/alarmSave';
+import { defaultFocusState } from '@/utils/focus';
 
 // idb-keyval touches IndexedDB which jsdom lacks — stub the storage service.
 vi.mock('@/services', async (orig) => {
@@ -244,6 +245,29 @@ describe('reset & import', () => {
     expect(s.profiles).toHaveLength(0);
     expect(s.history).toHaveLength(0);
     expect(s.settings).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('resetAll also resets the focus tracker', async () => {
+    const f = defaultFocusState(1);
+    useStore.setState({
+      focus: {
+        ...f,
+        activities: [f.activities[0]],
+        spans: [{ activityId: 'focus-study', start: 1, end: 2, day: '2026-12-04' }],
+        days: [{ day: '2026-12-04', targets: { 'focus-study': 300 } }],
+        blocksDone: { '2026-12-04': { 'focus-study': 1 } },
+        side: 'timer',
+      },
+    });
+    useStore.getState().focusStart('focus-study');
+    await useStore.getState().resetAll();
+    const { focus } = useStore.getState();
+    expect(focus.run).toBeNull();
+    expect(focus.spans).toEqual([]);
+    expect(focus.days).toEqual([]);
+    expect(focus.blocksDone).toEqual({});
+    expect(focus.activities.map((a) => a.id)).toEqual(['focus-study', 'focus-reading', 'focus-play']);
+    expect(focus.side).toBe('focus');
   });
 
   it('importBundle sanitizes hostile values', () => {

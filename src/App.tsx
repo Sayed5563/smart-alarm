@@ -10,8 +10,11 @@ import {
   notificationService,
   storageService,
   closeNativeAlarmScreen,
+  focusNotifications,
+  nativeAlarmScheduler,
   type DueEvent,
 } from '@/services';
+import { App as CapApp } from '@capacitor/app';
 import { upcomingEvents } from '@/utils/schedule';
 import { resolveWallpaper } from '@/data/wallpapers';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
@@ -161,6 +164,39 @@ export default function App() {
       scheduler.stop();
     };
   }, [beginRing]);
+
+  /* ---------------------------------------------------------------- focus */
+  useEffect(() => {
+    // Opening the app is the reply to "Still reading?". A clock nobody answered
+    // in time is stopped at its check-in point, and the store toasts it.
+    const wake = () => void useStore.getState().focusWake();
+    wake();
+    const resume = CapApp.addListener('resume', wake).catch(() => null);
+
+    void focusNotifications.start(
+      () => {
+        const s = useStore.getState();
+        return { focus: s.focus, hour24: s.settings.hour24 };
+      },
+      (onChange) =>
+        useStore.subscribe(
+          (s) => [s.focus.run, s.focus.activities, s.settings.hour24] as const,
+          onChange,
+          { equalityFn: (a, b) => a.every((v, i) => v === b[i]) },
+        ),
+    );
+    nativeAlarmScheduler.onFocusTap(() => {
+      wake();
+      useStore.getState().focusSetSide('focus');
+      window.location.hash = '#/timer';
+    });
+
+    return () => {
+      void resume.then((h) => h?.remove());
+      focusNotifications.stop();
+      nativeAlarmScheduler.onFocusTap(null);
+    };
+  }, []);
 
   /* Timer. Natively it's a real alarm (nativeAlarmScheduler); here we only
      clear it once it's due. On the web it rings from here, whichever screen

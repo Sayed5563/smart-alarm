@@ -4,6 +4,7 @@ import { scheduleSet } from '@/utils/schedule';
 import { minuteKey } from '@/utils/time';
 import { AlarmClock, type AlarmFiredEvent } from './nativeAlarm';
 import { audioService } from './audioService';
+import { isFocusNotifId } from './focusNotifications';
 import type { Alarm } from '@/types';
 import type { DueEvent, SchedulerLike, SchedulerState } from './alarmScheduler';
 
@@ -47,6 +48,10 @@ class NativeAlarmScheduler implements SchedulerLike {
   /** firedKey:action → when we handled it. Pruned by age, never wholesale. */
   private handled = new Map<string, number>();
   private listeners: { remove: () => Promise<void> }[] = [];
+  /** Focus tracker tap handler. A cold-start tap is delivered to the first
+   *  listener only, so Focus shares this scheduler's listener, not its own. */
+  private focusTap: (() => void) | null = null;
+  private focusTapPending = false;
 
   configure(getState: () => SchedulerState, onDue: (e: DueEvent) => void): void {
     this.getState = getState;
@@ -80,9 +85,10 @@ class NativeAlarmScheduler implements SchedulerLike {
         await LocalNotifications.addListener('localNotificationReceived', (n) =>
           this.fired(fromNotif(n)),
         ),
-        await LocalNotifications.addListener('localNotificationActionPerformed', (e) =>
-          this.fired(fromNotif(e.notification)),
-        ),
+        await LocalNotifications.addListener('localNotificationActionPerformed', (e) => {
+          if (e.notification.extra?.focus === true) return this.focusTapped();
+          this.fired(fromNotif(e.notification));
+        }),
         await App.addListener('resume', () => {
           void this.drainPending();
           this.sync();
@@ -110,6 +116,20 @@ class NativeAlarmScheduler implements SchedulerLike {
     } catch {
       /* not native / plugin missing */
     }
+  }
+
+  /** Focus notification taps land here; a tap before registration is kept
+   *  for it. Clearing the handler (null) drops any kept tap. */
+  onFocusTap(cb: (() => void) | null): void {
+    this.focusTap = cb;
+    const pending = this.focusTapPending;
+    this.focusTapPending = false;
+    if (cb && pending) cb();
+  }
+
+  private focusTapped(): void {
+    if (this.focusTap) this.focusTap();
+    else this.focusTapPending = true;
   }
 
   stop(): void {
@@ -239,10 +259,14 @@ class NativeAlarmScheduler implements SchedulerLike {
     // (which is what the old order did) deleted the very notifications it had
     // just scheduled, so a failed native schedule left no alarm at all.
     try {
-      const pending = await LocalNotifications.getPending();
-      if (pending.notifications.length) {
+      // Focus tracker notifications have their own id range and their own
+      // booking (focusNotifications); never cancel those here.
+      const pending = (await LocalNotifications.getPending()).notifications.filter(
+        (n) => !isFocusNotifId(n.id),
+      );
+      if (pending.length) {
         await LocalNotifications.cancel({
-          notifications: pending.notifications.map((n) => ({ id: n.id })),
+          notifications: pending.map((n) => ({ id: n.id })),
         });
       }
       const notifications = [
