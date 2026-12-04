@@ -46,23 +46,23 @@ describe('activity editor', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 
-  it('editing Study to 4h leaves yesterday alone', () => {
+  it('editing Study to 4h leaves yesterday alone (250 of 300 stays unmet, not met against 240)', () => {
     const f = useStore.getState().focus;
     useStore.setState({
       focus: {
         ...f,
-        spans: [{ activityId: 'focus-study', start: at(3, 9), end: at(3, 9) + 300 * MIN, day: '2026-12-03' }],
+        spans: [{ activityId: 'focus-study', start: at(3, 9), end: at(3, 9) + 250 * MIN, day: '2026-12-03' }],
         days: [{ day: '2026-12-03', targets: { 'focus-study': 300 } }],
       },
     });
     render(<TimerPage />);
     const row = () => screen.getByLabelText(/^Study: met/);
-    expect(row()).toHaveAttribute('aria-label', 'Study: met 1 of last 7 days');
+    expect(row()).toHaveAttribute('aria-label', 'Study: met 0 of last 7 days');
     fireEvent.click(screen.getByRole('button', { name: 'Study' }));
     press('Less time', 4); // 5h -> 4h
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(useStore.getState().focus.activities[0].dailyMinutes).toBe(240);
-    expect(row()).toHaveAttribute('aria-label', 'Study: met 1 of last 7 days');
+    expect(row()).toHaveAttribute('aria-label', 'Study: met 0 of last 7 days');
   });
 
   it('archiving removes the row but keeps its spans', () => {
