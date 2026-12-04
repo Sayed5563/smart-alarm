@@ -8,6 +8,10 @@ import type {
   CustomWallpaperMeta,
   DndConfig,
   ExportBundle,
+  FocusActivity,
+  FocusRun,
+  FocusSpan,
+  FocusState,
   HistoryOutcome,
   ID,
   Profile,
@@ -17,11 +21,15 @@ import { DEFAULT_SETTINGS, makeAlarm, MAX_ALERT_DURATION_MINUTES } from '@/data/
 import { sanitizeAlarm } from '@/utils/validation';
 import { newId } from '@/utils/id';
 import { clamp } from '@/utils/time';
+import { advance, closeSpan, dayKey, defaultFocusState } from '@/utils/focus';
 import { storageService, audioService } from '@/services';
 
 const STORAGE_KEY = 'smart-alarm:v1';
 const UNDO_WINDOW_MS = 5_000;
 const HISTORY_LIMIT = 250;
+const DAY_MS = 86_400_000;
+const FOCUS_KEEP_MS = 90 * DAY_MS;
+const MIN_MS = 60_000;
 
 export interface StoreState {
   alarms: Alarm[];
@@ -37,6 +45,7 @@ export interface StoreState {
   timerEndsAt: number | null;
   /** The running timer's full length, for the countdown ring. */
   timerDurationMs: number | null;
+  focus: FocusState;
 
   /** In-memory only. */
   ringing: RingingSession | null;
@@ -56,6 +65,22 @@ export interface StoreState {
   quickSet: (minutesFromNow: number) => Alarm;
   startTimer: (ms: number) => void;
   cancelTimer: () => void;
+
+  // ---- focus
+  focusStart: (activityId: ID) => void;
+  focusPause: () => void;
+  focusResume: () => void;
+  focusEndBlock: () => void;
+  focusStartNextBlock: () => void;
+  focusExtendBreak: (min: number) => void;
+  focusDone: () => void;
+  focusCheckIn: () => void;
+  /** Settles a stale run and snapshots today's targets. Returns when a forgotten clock stopped. */
+  focusCatchUp: () => number | undefined;
+  focusSaveActivity: (a: FocusActivity) => void;
+  focusArchiveActivity: (id: ID) => void;
+  focusSetDayStart: (h: number) => void;
+  focusSetSide: (side: 'focus' | 'timer') => void;
 
   // ---- settings
   updateSettings: (patch: Partial<AppSettings>) => void;
@@ -100,6 +125,61 @@ function cloneDefaults(): AppSettings {
   return JSON.parse(JSON.stringify(DEFAULT_SETTINGS)) as AppSettings;
 }
 
+/** Spans of the open focus/free phase, closed at `now`. Break and paused have none. */
+function openSpans(f: FocusState, now: number): FocusSpan[] {
+  const r = f.run;
+  if (!r) return [];
+  if (r.phase === 'focus') {
+    return now > r.phaseStart ? [{ activityId: r.activityId, start: r.phaseStart, end: now, day: dayKey(r.phaseStart, f.dayStartHour) }] : [];
+  }
+  if (r.phase === 'free') return closeSpan(r.activityId, r.phaseStart, now, f.dayStartHour);
+  return [];
+}
+
+function cyclesOf(f: FocusState, r: FocusRun) {
+  return f.activities.find((a) => a.id === r.activityId)?.cycles ?? null;
+}
+
+function validFocus(v: unknown): v is Partial<FocusState> & Pick<FocusState, 'activities'> {
+  if (!v || typeof v !== 'object') return false;
+  const f = v as Partial<FocusState>;
+  return Array.isArray(f.activities) && (f.spans === undefined || Array.isArray(f.spans)) && (f.days === undefined || Array.isArray(f.days));
+}
+
+/** Persisted state -> live state. Old storage without `focus` gets the default activities. */
+export function mergePersisted(persisted: unknown, current: StoreState): StoreState {
+  const p = (persisted ?? {}) as Partial<StoreState>;
+  const base = makeAlarm(DEFAULT_SETTINGS);
+  const fallback = defaultFocusState(Date.now());
+  const pf = p.focus;
+  const focus: FocusState = validFocus(pf)
+    ? {
+        ...fallback,
+        ...pf,
+        spans: pf.spans ?? [],
+        days: pf.days ?? [],
+        blocksDone: pf.blocksDone && typeof pf.blocksDone === 'object' ? pf.blocksDone : {},
+        run: pf.run ?? null,
+        dayStartHour: typeof pf.dayStartHour === 'number' ? pf.dayStartHour : fallback.dayStartHour,
+        side: pf.side === 'timer' ? 'timer' : 'focus',
+      }
+    : fallback;
+  return {
+    ...current,
+    ...p,
+    settings: { ...cloneDefaults(), ...(p.settings ?? {}) },
+    alarms: Array.isArray(p.alarms)
+      ? p.alarms.map((a) => sanitizeAlarm(a, { ...base, id: newId() }, { keepRuntimeState: true }))
+      : [],
+    history: Array.isArray(p.history) ? p.history.slice(0, HISTORY_LIMIT) : [],
+    profiles: Array.isArray(p.profiles) ? p.profiles : [],
+    focus,
+    ringing: null,
+    lastToast: null,
+    lastDeleted: null,
+  };
+}
+
 export const useStore = create<StoreState>()(
   subscribeWithSelector(
     persist(
@@ -114,6 +194,7 @@ export const useStore = create<StoreState>()(
       hasCustomWallpaper: false,
       timerEndsAt: null,
       timerDurationMs: null,
+      focus: defaultFocusState(Date.now()),
       lastDeleted: null,
       ringing: null,
       lastToast: null,
@@ -230,6 +311,168 @@ export const useStore = create<StoreState>()(
           category: 'other',
         });
       },
+
+      // ---- focus
+      focusStart: (activityId) => {
+        const now = Date.now();
+        const f = advance(get().focus, now).state;
+        const r = f.run;
+        const a = f.activities.find((x) => x.id === activityId);
+        if (!a || (r && r.activityId === activityId && (r.phase === 'focus' || r.phase === 'free'))) {
+          set({ focus: f });
+          return;
+        }
+        const spans = [...f.spans, ...openSpans(f, now)];
+        const blocksDone = { ...f.blocksDone };
+        // A block cut short by switching away still counts, with no break after it.
+        if (r && r.phase === 'focus') {
+          const day = dayKey(r.phaseStart, f.dayStartHour);
+          blocksDone[day] = (blocksDone[day] ?? 0) + 1;
+        }
+        const run: FocusRun = a.cycles
+          ? {
+              activityId,
+              phase: 'focus',
+              phaseStart: now,
+              phaseEndsAt: now + a.cycles.focusMin * MIN_MS,
+              block: (blocksDone[dayKey(now, f.dayStartHour)] ?? 0) + 1,
+              lastCheckIn: now,
+            }
+          : { activityId, phase: 'free', phaseStart: now, phaseEndsAt: null, block: 0, lastCheckIn: now };
+        set({ focus: { ...f, spans, blocksDone, run } });
+      },
+
+      focusPause: () => {
+        const now = Date.now();
+        const f = advance(get().focus, now).state;
+        const r = f.run;
+        if (!r || (r.phase !== 'focus' && r.phase !== 'free')) {
+          set({ focus: f });
+          return;
+        }
+        const run: FocusRun = {
+          ...r,
+          phase: 'paused',
+          pausedFrom: r.phase,
+          pausedRemainingMs: r.phase === 'focus' && r.phaseEndsAt !== null ? Math.max(0, r.phaseEndsAt - now) : undefined,
+          phaseStart: now,
+          phaseEndsAt: null,
+        };
+        set({ focus: { ...f, spans: [...f.spans, ...openSpans(f, now)], run } });
+      },
+
+      focusResume: () => {
+        const now = Date.now();
+        const f = advance(get().focus, now).state;
+        const r = f.run;
+        if (!r || r.phase !== 'paused' || !r.pausedFrom) {
+          set({ focus: f });
+          return;
+        }
+        const { pausedFrom, pausedRemainingMs, ...rest } = r;
+        const run: FocusRun = {
+          ...rest,
+          phase: pausedFrom,
+          phaseStart: now,
+          phaseEndsAt: pausedFrom === 'focus' ? now + (pausedRemainingMs ?? 0) : null,
+          lastCheckIn: now,
+        };
+        set({ focus: { ...f, run } });
+      },
+
+      focusEndBlock: () => {
+        const now = Date.now();
+        const f = advance(get().focus, now).state;
+        const r = f.run;
+        const cycles = r && r.phase === 'focus' ? cyclesOf(f, r) : null;
+        if (!r || !cycles) {
+          set({ focus: f });
+          return;
+        }
+        const day = dayKey(r.phaseStart, f.dayStartHour);
+        const n = (f.blocksDone[day] ?? 0) + 1;
+        const brk = n % cycles.longEvery === 0 ? cycles.longBreakMin : cycles.breakMin;
+        set({
+          focus: {
+            ...f,
+            spans: [...f.spans, ...openSpans(f, now)],
+            blocksDone: { ...f.blocksDone, [day]: n },
+            run: { ...r, phase: 'break', phaseStart: now, phaseEndsAt: now + brk * MIN_MS },
+          },
+        });
+      },
+
+      focusStartNextBlock: () => {
+        const now = Date.now();
+        const f = advance(get().focus, now).state;
+        const r = f.run;
+        const cycles = r && r.phase === 'break' ? cyclesOf(f, r) : null;
+        if (!r || !cycles) {
+          set({ focus: f });
+          return;
+        }
+        const block = (f.blocksDone[dayKey(now, f.dayStartHour)] ?? 0) + 1;
+        set({ focus: { ...f, run: { ...r, phase: 'focus', phaseStart: now, phaseEndsAt: now + cycles.focusMin * MIN_MS, block } } });
+      },
+
+      focusExtendBreak: (min) => {
+        const now = Date.now();
+        const f = advance(get().focus, now).state;
+        const r = f.run;
+        if (!r || r.phase !== 'break') {
+          set({ focus: f });
+          return;
+        }
+        set({ focus: { ...f, run: { ...r, phaseEndsAt: Math.max(r.phaseEndsAt ?? now, now) + min * MIN_MS } } });
+      },
+
+      focusDone: () => {
+        const now = Date.now();
+        const f = advance(get().focus, now).state;
+        set({ focus: { ...f, spans: [...f.spans, ...openSpans(f, now)], run: null } });
+      },
+
+      focusCheckIn: () => {
+        const now = Date.now();
+        const f = advance(get().focus, now).state;
+        const r = f.run;
+        set({ focus: r && r.phase === 'free' ? { ...f, run: { ...r, lastCheckIn: now } } : f });
+      },
+
+      focusCatchUp: () => {
+        const now = Date.now();
+        const { state, stoppedAt } = advance(get().focus, now);
+        const today = dayKey(now, state.dayStartHour);
+        const cutoff = now - FOCUS_KEEP_MS;
+        const spans = state.spans.filter((sp) => sp.end >= cutoff);
+        const days = state.days.some((d) => d.day === today)
+          ? state.days
+          : [
+              ...state.days,
+              { day: today, targets: Object.fromEntries(state.activities.filter((a) => !a.archived).map((a) => [a.id, a.dailyMinutes])) },
+            ];
+        set({ focus: { ...state, spans, days } });
+        return stoppedAt;
+      },
+
+      focusSaveActivity: (a) =>
+        set((s) => ({
+          focus: {
+            ...s.focus,
+            activities: s.focus.activities.some((x) => x.id === a.id)
+              ? s.focus.activities.map((x) => (x.id === a.id ? a : x))
+              : [...s.focus.activities, a],
+          },
+        })),
+
+      focusArchiveActivity: (id) =>
+        set((s) => ({
+          focus: { ...s.focus, activities: s.focus.activities.map((x) => (x.id === id ? { ...x, archived: true } : x)) },
+        })),
+
+      focusSetDayStart: (h) => set((s) => ({ focus: { ...s.focus, dayStartHour: clamp(Math.round(h), 0, 12) } })),
+
+      focusSetSide: (side) => set((s) => ({ focus: { ...s.focus, side } })),
 
       updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
       updateDefaults: (patch) =>
@@ -501,24 +744,9 @@ export const useStore = create<StoreState>()(
         hasCustomWallpaper: s.hasCustomWallpaper,
         timerEndsAt: s.timerEndsAt,
         timerDurationMs: s.timerDurationMs,
+        focus: s.focus,
       }),
-      merge: (persisted, current) => {
-        const p = (persisted ?? {}) as Partial<StoreState>;
-        const base = makeAlarm(DEFAULT_SETTINGS);
-        return {
-          ...current,
-          ...p,
-          settings: { ...cloneDefaults(), ...(p.settings ?? {}) },
-          alarms: Array.isArray(p.alarms)
-            ? p.alarms.map((a) => sanitizeAlarm(a, { ...base, id: newId() }, { keepRuntimeState: true }))
-            : [],
-          history: Array.isArray(p.history) ? p.history.slice(0, HISTORY_LIMIT) : [],
-          profiles: Array.isArray(p.profiles) ? p.profiles : [],
-          ringing: null,
-          lastToast: null,
-          lastDeleted: null,
-        };
-      },
+      merge: (persisted, current) => mergePersisted(persisted, current),
     },
     ),
   ),
