@@ -249,3 +249,49 @@ export interface ExportBundle {
   customSounds: CustomSoundMeta[];
   customWallpapers: CustomWallpaperMeta[];
 }
+
+// ---- Focus tracker ----
+
+export type FocusCycles = {
+  focusMin: number;
+  breakMin: number;
+  longBreakMin: number;
+  longEvery: number;
+};
+
+export type FocusActivity = {
+  id: ID;
+  name: string;
+  color: string;
+  type: 'goal' | 'limit';
+  dailyMinutes: number;
+  cycles: FocusCycles | null;
+  createdAt: number;
+  archived?: boolean;
+};
+
+export type FocusSpan = { activityId: ID; start: number; end: number; day: string };
+
+export type FocusRun = {
+  activityId: ID;
+  phase: 'focus' | 'break' | 'free' | 'paused';
+  phaseStart: number;
+  phaseEndsAt: number | null;
+  block: number;
+  pausedFrom?: 'focus' | 'free';
+  pausedRemainingMs?: number;
+  lastCheckIn: number;
+};
+
+export type FocusDay = { day: string; targets: Record<ID, number> };
+
+export type FocusState = {
+  activities: FocusActivity[];
+  spans: FocusSpan[];
+  run: FocusRun | null;
+  days: FocusDay[];
+  /** day → blocks done that day */
+  blocksDone: Record<string, number>;
+  dayStartHour: number;
+  side: 'focus' | 'timer';
+};
