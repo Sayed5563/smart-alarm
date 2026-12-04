@@ -465,10 +465,13 @@ export const useStore = create<StoreState>()(
           },
         })),
 
-      focusArchiveActivity: (id) =>
+      focusArchiveActivity: (id) => {
+        // A run on an archived activity would have nowhere to show, so end it first.
+        if (get().focus.run?.activityId === id) get().focusDone();
         set((s) => ({
           focus: { ...s.focus, activities: s.focus.activities.map((x) => (x.id === id ? { ...x, archived: true } : x)) },
-        })),
+        }));
+      },
 
       focusSetDayStart: (h) => set((s) => ({ focus: { ...s.focus, dayStartHour: clamp(Math.round(h), 0, 23) } })),
 

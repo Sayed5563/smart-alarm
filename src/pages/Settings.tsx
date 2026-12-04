@@ -38,6 +38,8 @@ export function Settings({ view }: { view: 'main' | 'advanced' }) {
   const updateSettings = useStore((s) => s.updateSettings);
   const updateDefaults = useStore((s) => s.updateDefaults);
   const updateDnd = useStore((s) => s.updateDnd);
+  const dayStartHour = useStore((s) => s.focus.dayStartHour);
+  const setDayStart = useStore((s) => s.focusSetDayStart);
   const exportBundle = useStore((s) => s.exportBundle);
   const importBundle = useStore((s) => s.importBundle);
   const resetAll = useStore((s) => s.resetAll);
@@ -218,6 +220,24 @@ export function Settings({ view }: { view: 'main' | 'advanced' }) {
           checked={settings.defaults.strongAlert}
           onChange={(v) => updateDefaults({ strongAlert: v })}
         />
+      </SettingsSection>
+
+      {/* -------------------------------------------------- Focus */}
+      <SettingsSection title={t('focus.side.focus')}>
+        <Field label={t('focus.dayStart')} hint={t('focus.dayStartHint')} htmlFor="focus-day-start">
+          <select
+            id="focus-day-start"
+            value={dayStartHour}
+            onChange={(e) => setDayStart(Number(e.target.value))}
+            className="tnum w-full rounded-xl border border-border bg-surface-2 px-3 py-2"
+          >
+            {Array.from({ length: 24 }, (_, h) => (
+              <option key={h} value={h}>
+                {pad2(h)}:00
+              </option>
+            ))}
+          </select>
+        </Field>
       </SettingsSection>
 
       {/* -------------------------------------------------- Quiet hours */}

@@ -4,6 +4,8 @@ import { useT } from '@/i18n';
 import { Button, Segmented, Sheet } from '@/components/ui';
 import { FocusToday } from '@/components/focus/FocusToday';
 import { FocusRunning } from '@/components/focus/FocusRunning';
+import { ActivityEditor } from '@/components/focus/ActivityEditor';
+import { WeekDots } from '@/components/focus/WeekDots';
 import { TimePicker } from '@/components/TimePicker';
 import { durationLabel, timerView } from '@/utils/timer';
 import { formatAlarmTime } from '@/utils/time';
@@ -45,7 +47,20 @@ function FocusPane() {
   useEffect(() => {
     checkIn();
   }, [checkIn]);
-  return running ? <FocusRunning key={activityId} /> : <FocusToday />;
+  const [editing, setEditing] = useState<{ id?: string } | null>(null);
+  const activities = useStore((s) => s.focus.activities);
+  if (running) return <FocusRunning key={activityId} />;
+  return (
+    <div className="space-y-6">
+      <FocusToday onAddActivity={() => setEditing({})} onEditActivity={(id) => setEditing({ id })} />
+      <WeekDots />
+      <ActivityEditor
+        open={editing !== null}
+        activity={editing?.id ? activities.find((a) => a.id === editing.id) : undefined}
+        onClose={() => setEditing(null)}
+      />
+    </div>
+  );
 }
 
 /** Presets and a custom length when idle; a countdown ring while running. */
