@@ -4,9 +4,15 @@ import { useStore } from '@/store/useStore';
 import { defaultFocusState } from '@/utils/focus';
 import { fmtClock, fmtLeft } from '@/components/focus/format';
 import { TimerPage } from '@/pages/TimerPage';
+import { FocusRunning } from '@/components/focus/FocusRunning';
+import { formatAlarmTime } from '@/utils/time';
 
 const MIN = 60000;
 const at = (h: number, m = 0) => new Date(2026, 11, 4, h, m).getTime();
+const clock = (ts: number) => {
+  const d = new Date(ts);
+  return formatAlarmTime(d.getHours(), d.getMinutes(), useStore.getState().settings.hour24);
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -96,5 +102,69 @@ describe('Focus side', () => {
       vi.advanceTimersByTime(1000);
     });
     expect(useStore.getState().lastToast).toBeNull();
+  });
+
+  it('opening the Focus side cold with a forgotten clock still says it stopped', () => {
+    const f = useStore.getState().focus;
+    useStore.setState({
+      focus: { ...f, run: { activityId: 'focus-reading', phase: 'free', phaseStart: at(7), phaseEndsAt: null, block: 0, lastCheckIn: at(7) } },
+    });
+    render(<TimerPage />);
+    expect(useStore.getState().focus.run).toBeNull();
+    expect(useStore.getState().lastToast?.message).toBe(`Reading stopped at ${clock(at(9))}, no reply`);
+  });
+
+  it('a free clock left on screen stops at the end of the grace period, with the toast', () => {
+    render(<TimerPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start Reading' }));
+    act(() => {
+      vi.setSystemTime(at(12, 15) + 1000);
+      vi.advanceTimersByTime(300);
+    });
+    expect(useStore.getState().focus.run).toBeNull();
+    expect(useStore.getState().lastToast?.message).toBe(`Reading stopped at ${clock(at(12))}, no reply`);
+    expect(screen.queryByText('Stop')).not.toBeInTheDocument();
+  });
+
+  it('each cycles activity numbers its own blocks', () => {
+    const f = useStore.getState().focus;
+    const lang = { ...f.activities[0], id: 'lang', name: 'Language', cycles: { focusMin: 25, breakMin: 5, longBreakMin: 15, longEvery: 4 } };
+    useStore.setState({ focus: { ...f, activities: [f.activities[0], lang], blocksDone: { '2026-12-04': { 'focus-study': 2 } } } });
+    render(<TimerPage />);
+    expect(screen.getByText('Start block 3 · 50 min')).toBeInTheDocument();
+    expect(screen.getByText('Start block 1 · 25 min')).toBeInTheDocument();
+  });
+
+  it('a limit with focus blocks shows overtime when over, not "Done for today"', () => {
+    const f = useStore.getState().focus;
+    const play = { ...f.activities[2], cycles: { focusMin: 25, breakMin: 5, longBreakMin: 15, longEvery: 4 } };
+    useStore.setState({
+      focus: { ...f, activities: [play], spans: [{ activityId: 'focus-play', start: at(5), end: at(6, 10), day: '2026-12-04' }] },
+    });
+    render(<TimerPage />);
+    expect(screen.queryByText('Done for today ✓')).not.toBeInTheDocument();
+    expect(screen.getByText('+10m')).toBeInTheDocument();
+    expect(screen.getByText('over')).toBeInTheDocument();
+    expect(screen.getByText('10m over 1h limit')).toBeInTheDocument();
+  });
+
+  it('a goal just met reads "Done for today" without a "· 0m"', () => {
+    const f = useStore.getState().focus;
+    useStore.setState({
+      focus: { ...f, spans: [{ activityId: 'focus-reading', start: at(5), end: at(6) + 30000, day: '2026-12-04' }] },
+    });
+    render(<TimerPage />);
+    expect(screen.getByText('Done for today ✓')).toBeInTheDocument();
+    expect(screen.queryByText('Done for today ✓ · 0m')).not.toBeInTheDocument();
+  });
+
+  it('a run on a missing activity still offers Stop', () => {
+    const f = useStore.getState().focus;
+    useStore.setState({
+      focus: { ...f, run: { activityId: 'gone', phase: 'free', phaseStart: at(9, 50), phaseEndsAt: null, block: 0, lastCheckIn: at(9, 50) } },
+    });
+    render(<FocusRunning />);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(useStore.getState().focus.run).toBeNull();
   });
 });

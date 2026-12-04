@@ -15,7 +15,6 @@ import {
   type DueEvent,
 } from '@/services';
 import { App as CapApp } from '@capacitor/app';
-import { formatAlarmTime } from '@/utils/time';
 import { upcomingEvents } from '@/utils/schedule';
 import { resolveWallpaper } from '@/data/wallpapers';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
@@ -168,17 +167,11 @@ export default function App() {
 
   /* ---------------------------------------------------------------- focus */
   useEffect(() => {
-    // A free clock nobody answered is stopped at its check-in point; say so.
-    const catchUp = () => {
-      const before = useStore.getState();
-      const name = before.focus.activities.find((a) => a.id === before.focus.run?.activityId)?.name;
-      const stoppedAt = before.focusCatchUp();
-      if (stoppedAt === undefined || !name) return;
-      const d = new Date(stoppedAt);
-      before.toast(`${name} stopped at ${formatAlarmTime(d.getHours(), d.getMinutes(), before.settings.hour24)}, no reply`);
-    };
-    catchUp();
-    const resume = CapApp.addListener('resume', catchUp).catch(() => null);
+    // Opening the app is the reply to "Still reading?". A clock nobody answered
+    // in time is stopped at its check-in point, and the store toasts it.
+    const wake = () => void useStore.getState().focusWake();
+    wake();
+    const resume = CapApp.addListener('resume', wake).catch(() => null);
 
     void focusNotifications.start(
       () => {
@@ -193,6 +186,7 @@ export default function App() {
         ),
     );
     nativeAlarmScheduler.onFocusTap(() => {
+      wake();
       useStore.getState().focusSetSide('focus');
       window.location.hash = '#/timer';
     });

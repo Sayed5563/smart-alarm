@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { useT } from '@/i18n';
 import { Button, cx } from '@/components/ui';
-import { countedMs, dayKey, remainingMs } from '@/utils/focus';
+import { blocksOn, CHECK_EVERY_MS, CHECK_GRACE_MS, countedMs, dayKey, remainingMs } from '@/utils/focus';
 import { formatAlarmTime } from '@/utils/time';
 import { fmtClock, fmtLeft } from './format';
 import { Ring } from './FocusToday';
@@ -32,7 +32,10 @@ export function FocusRunning() {
       const s = useStore.getState();
       const r = s.focus.run;
       // A block that ends on screen moves to its break now, not on the next app resume.
-      if (r && r.phase === 'focus' && r.phaseEndsAt !== null && n >= r.phaseEndsAt) s.focusCatchUp();
+      const blockOver = r?.phase === 'focus' && r.phaseEndsAt !== null && n >= r.phaseEndsAt;
+      // An unanswered free clock stops on screen too, so it never shows time that won't count.
+      const noReply = r?.phase === 'free' && n >= r.lastCheckIn + CHECK_EVERY_MS + CHECK_GRACE_MS;
+      if (blockOver || noReply) s.focusCatchUp();
       setNow(n);
     }, 250);
     return () => window.clearInterval(id);
@@ -57,7 +60,16 @@ export function FocusRunning() {
     toast(t('focus.goalDone', { name: a.name }));
   }, [goalMet, a, day, toast, t]);
 
-  if (!run || !a) return null;
+  if (!run) return null;
+  if (!a) {
+    // The activity is gone (e.g. storage edited by hand): still offer a way out.
+    return (
+      <div className="flex flex-col items-center gap-5 pt-2">
+        <p className="text-sm text-muted">{t('focus.missing')}</p>
+        <Button size="lg" onClick={focusDone}>{t('focus.stop')}</Button>
+      </div>
+    );
+  }
 
   const target = a.dailyMinutes * MIN;
   const clockAt = (ts: number) => {
@@ -65,7 +77,7 @@ export function FocusRunning() {
     return formatAlarmTime(d.getHours(), d.getMinutes(), hour24);
   };
   const countUp = fmtClock(Math.floor(counted / 1000) * 1000);
-  const nextBlock = (f.blocksDone[day] ?? 0) + 1;
+  const nextBlock = blocksOn(f, day, a.id) + 1;
   const limitOver = a.type === 'limit' && left < 0;
 
   let title: string;

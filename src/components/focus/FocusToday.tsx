@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { useStore } from '@/store/useStore';
 import { useT } from '@/i18n';
 import { Button, cx } from '@/components/ui';
-import { countedMs, dayKey, remainingMs, streak } from '@/utils/focus';
+import { blocksOn, countedMs, dayKey, remainingMs, streak } from '@/utils/focus';
 import type { FocusActivity } from '@/types';
 import { fmtLeft } from './format';
 
@@ -81,7 +81,6 @@ export function FocusToday({
   const now = Date.now();
   const day = dayKey(now, f.dayStartHour);
   const active = f.activities.filter((a) => !a.archived);
-  const blocks = f.blocksDone[day] ?? 0;
 
   return (
     <div className="space-y-2.5">
@@ -92,14 +91,19 @@ export function FocusToday({
         const total = fmtLeft(target);
 
         if (a.cycles) {
-          const met = left <= 0;
+          const blocks = blocksOn(f, day, a.id);
+          // A goal is met at its target; a limit is only ever "over", in red, never "done".
+          const met = a.type === 'goal' && left <= 0;
+          const over = a.type === 'limit' && left < 0;
           const days = streak(f, a.id, day);
           return (
             <section key={a.id} className="rounded-card bg-tile p-4">
               <div className="flex items-center gap-4">
-                <Ring size="sm" progress={target > 0 ? counted / target : 1} color={a.color}>
-                  <span className="tnum block text-lg font-semibold leading-tight">{fmtLeft(left)}</span>
-                  <span className="text-xs text-muted">{met ? t('focus.extra') : t('focus.left')}</span>
+                <Ring size="sm" progress={target > 0 ? counted / target : 1} color={a.color} danger={over}>
+                  <span className={cx('tnum block text-lg font-semibold leading-tight', over && 'text-danger')}>{fmtLeft(left)}</span>
+                  <span className={cx('text-xs', over ? 'text-danger' : 'text-muted')}>
+                    {over ? t('focus.over') : met ? t('focus.extra') : t('focus.left')}
+                  </span>
                 </Ring>
                 <div className="min-w-0 flex-1">
                   <Name a={a} onEdit={onEditActivity} />
@@ -108,6 +112,7 @@ export function FocusToday({
                   </p>
                   {days >= 2 && <p className="mt-1 text-sm text-muted">{t('focus.streak', { n: days })}</p>}
                   {met && <p className="mt-1 text-sm font-semibold">{t('focus.doneToday')}</p>}
+                  {over && <p className="mt-1 text-sm text-danger">{t('focus.overLimit', { over: fmtLeft(-left), total })}</p>}
                 </div>
               </div>
               <Button
@@ -126,7 +131,9 @@ export function FocusToday({
         const meta =
           a.type === 'goal'
             ? over
-              ? t('focus.overGoal', { extra: fmtLeft(left) })
+              ? -left < MIN
+                ? t('focus.doneToday')
+                : t('focus.overGoal', { extra: fmtLeft(left) })
               : t('focus.leftOfGoal', { left: fmtLeft(left), total })
             : over
               ? t('focus.overLimit', { over: fmtLeft(-left), total })

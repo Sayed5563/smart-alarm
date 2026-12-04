@@ -40,6 +40,16 @@ export function dayKey(ts: number, dayStartHour: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** Blocks of `activityId` done on `day`. */
+export function blocksOn(s: Pick<FocusState, 'blocksDone'>, day: string, activityId: ID): number {
+  return s.blocksDone[day]?.[activityId] ?? 0;
+}
+
+/** `blocksDone` with one more block of `activityId` on `day`. */
+export function addBlock(blocksDone: FocusState['blocksDone'], day: string, activityId: ID): FocusState['blocksDone'] {
+  return { ...blocksDone, [day]: { ...blocksDone[day], [activityId]: (blocksDone[day]?.[activityId] ?? 0) + 1 } };
+}
+
 /** Splits [start, end] at every day boundary. */
 export function closeSpan(activityId: ID, start: number, end: number, dayStartHour: number): FocusSpan[] {
   const out: FocusSpan[] = [];
@@ -89,13 +99,13 @@ export function advance(s: FocusState, now: number): { state: FocusState; stoppe
     const cycles = s.activities.find((a) => a.id === r.activityId)?.cycles;
     if (!cycles) return { state: s };
     const day = dayKey(r.phaseStart, s.dayStartHour);
-    const n = (s.blocksDone[day] ?? 0) + 1;
+    const n = blocksOn(s, day, r.activityId) + 1;
     const brk = n % cycles.longEvery === 0 ? cycles.longBreakMin : cycles.breakMin;
     return {
       state: {
         ...s,
         spans: [...s.spans, { activityId: r.activityId, start: r.phaseStart, end: r.phaseEndsAt, day }],
-        blocksDone: { ...s.blocksDone, [day]: n },
+        blocksDone: addBlock(s.blocksDone, day, r.activityId),
         run: { ...r, phase: 'break', phaseStart: r.phaseEndsAt, phaseEndsAt: r.phaseEndsAt + brk * MIN },
       },
     };

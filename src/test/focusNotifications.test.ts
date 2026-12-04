@@ -107,7 +107,7 @@ describe('plannedFocusNotifications', () => {
     const end = now + 40 * MIN;
     const s = withRun(
       { activityId: 'focus-study', phase: 'focus', phaseStart: now - 10 * MIN, phaseEndsAt: end, block: 4, lastCheckIn: now },
-      { blocksDone: { '2026-12-04': 3 } },
+      { blocksDone: { '2026-12-04': { 'focus-study': 3 } } },
     );
     const back = new Date(end + 20 * MIN);
     const [n] = plannedFocusNotifications(s, now, false);
@@ -116,11 +116,25 @@ describe('plannedFocusNotifications', () => {
 
   it('a break books "Break over" at phaseEndsAt', () => {
     const end = now + 5 * MIN;
-    const s = withRun({ activityId: 'focus-study', phase: 'break', phaseStart: now - 5 * MIN, phaseEndsAt: end, block: 1, lastCheckIn: now });
+    const s = withRun(
+      { activityId: 'focus-study', phase: 'break', phaseStart: now - 5 * MIN, phaseEndsAt: end, block: 1, lastCheckIn: now },
+      { blocksDone: { '2026-12-04': { 'focus-study': 1 } } },
+    );
     const out = plannedFocusNotifications(s, now, true);
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ id: FOCUS_ID_BASE + 1, title: 'Break over', body: 'Ready for block 2?', channelId: 'focus', extra: { focus: true } });
     expect(out[0].schedule?.at?.getTime()).toBe(end);
+  });
+
+  it('"Break over" names the next block the way the screen does: blocks of this activity today + 1', () => {
+    const end = now + 5 * MIN;
+    // block 1 was started, then another block was finished early; the screen says "Start block 3".
+    const s = withRun(
+      { activityId: 'focus-study', phase: 'break', phaseStart: now - 5 * MIN, phaseEndsAt: end, block: 1, lastCheckIn: now },
+      { blocksDone: { '2026-12-04': { 'focus-study': 2, other: 5 } } },
+    );
+    const [n] = plannedFocusNotifications(s, now, true);
+    expect(n.body).toBe('Ready for block 3?');
   });
 
   it('a limit activity on a free clock books the limit and the check-in', () => {

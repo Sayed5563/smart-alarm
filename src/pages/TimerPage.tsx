@@ -42,11 +42,11 @@ export function TimerPage() {
 /** Today's activities, or the running one. Opening it checks in a forgotten clock. */
 function FocusPane() {
   const running = useStore((s) => s.focus.run != null);
-  const checkIn = useStore((s) => s.focusCheckIn);
+  const wake = useStore((s) => s.focusWake);
   const activityId = useStore((s) => s.focus.run?.activityId);
   useEffect(() => {
-    checkIn();
-  }, [checkIn]);
+    wake();
+  }, [wake]);
   const [editing, setEditing] = useState<{ id?: string } | null>(null);
   const activities = useStore((s) => s.focus.activities);
   if (running) return <FocusRunning key={activityId} />;

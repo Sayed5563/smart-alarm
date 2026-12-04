@@ -290,8 +290,8 @@ export type FocusState = {
   spans: FocusSpan[];
   run: FocusRun | null;
   days: FocusDay[];
-  /** day → blocks done that day */
-  blocksDone: Record<string, number>;
+  /** day → activity → blocks done that day */
+  blocksDone: Record<string, Record<ID, number>>;
   dayStartHour: number;
   side: 'focus' | 'timer';
 };

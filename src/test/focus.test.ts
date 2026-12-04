@@ -76,7 +76,7 @@ describe('advance', () => {
     const { state: n, stoppedAt } = advance(s, at(4, 10, 55));
     expect(stoppedAt).toBeUndefined();
     expect(n.spans).toEqual([{ activityId: 'study', start: at(4, 10), end: at(4, 10, 50), day: '2026-12-04' }]);
-    expect(n.blocksDone['2026-12-04']).toBe(1);
+    expect(n.blocksDone['2026-12-04']).toEqual({ study: 1 });
     expect(n.run).toMatchObject({ phase: 'break', phaseStart: at(4, 10, 50), phaseEndsAt: at(4, 11) });
     expect(s.spans).toEqual([]);
     expect(s.run?.phase).toBe('focus');
@@ -87,9 +87,9 @@ describe('advance', () => {
     expect(countedMs(n, 'study', '2026-12-04', at(4, 14))).toBe(50 * MIN);
   });
   it('sends the 4th block to a long break', () => {
-    const s = state({ run: focusRun(), blocksDone: { '2026-12-04': 3 } });
+    const s = state({ run: focusRun(), blocksDone: { '2026-12-04': { study: 3 } } });
     const { state: n } = advance(s, at(4, 10, 55));
-    expect(n.blocksDone['2026-12-04']).toBe(4);
+    expect(n.blocksDone['2026-12-04']).toEqual({ study: 4 });
     expect(n.run?.phaseEndsAt).toBe(at(4, 10, 50) + 20 * MIN);
   });
   it('stops a forgotten free clock at the check-in point', () => {

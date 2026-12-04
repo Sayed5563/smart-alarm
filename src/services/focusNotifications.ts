@@ -1,5 +1,5 @@
 import { LocalNotifications, type LocalNotificationSchema } from '@capacitor/local-notifications';
-import { CHECK_EVERY_MS, countedMs, dayKey, remainingMs } from '@/utils/focus';
+import { blocksOn, CHECK_EVERY_MS, countedMs, dayKey, remainingMs } from '@/utils/focus';
 import { formatAlarmTime } from '@/utils/time';
 import type { FocusState } from '@/types';
 import { isNativeApp } from './platform';
@@ -50,7 +50,7 @@ export function plannedFocusNotifications(s: FocusState, now: number, hour24 = t
 
   if (r.phase === 'focus' && r.phaseEndsAt !== null && a.cycles) {
     // Same break length `advance` will pick when the block ends.
-    const n = (s.blocksDone[dayKey(r.phaseStart, s.dayStartHour)] ?? 0) + 1;
+    const n = blocksOn(s, dayKey(r.phaseStart, s.dayStartHour), a.id) + 1;
     const brk = n % a.cycles.longEvery === 0 ? a.cycles.longBreakMin : a.cycles.breakMin;
     const back = new Date(r.phaseEndsAt + brk * MIN);
     out.push(
@@ -59,7 +59,9 @@ export function plannedFocusNotifications(s: FocusState, now: number, hour24 = t
   }
 
   if (r.phase === 'break' && r.phaseEndsAt !== null) {
-    out.push(note(1, r.phaseEndsAt, 'Break over', `Ready for block ${r.block + 1}?`, CHANNEL));
+    // Same number the screen offers then: this activity's blocks that day + 1.
+    const next = blocksOn(s, dayKey(r.phaseEndsAt, s.dayStartHour), a.id) + 1;
+    out.push(note(1, r.phaseEndsAt, 'Break over', `Ready for block ${next}?`, CHANNEL));
   }
 
   if (a.type === 'limit' && (r.phase === 'focus' || r.phase === 'free')) {
