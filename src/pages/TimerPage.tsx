@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { useT } from '@/i18n';
-import { Button, Sheet } from '@/components/ui';
+import { Button, Segmented, Sheet } from '@/components/ui';
+import { FocusToday } from '@/components/focus/FocusToday';
+import { FocusRunning } from '@/components/focus/FocusRunning';
 import { TimePicker } from '@/components/TimePicker';
 import { durationLabel, timerView } from '@/utils/timer';
 import { formatAlarmTime } from '@/utils/time';
@@ -11,8 +13,43 @@ const PRESETS = [1, 5, 10, 15, 30, 60];
 const R = 108; // ring radius
 const C = 2 * Math.PI * R;
 
-/** Presets and a custom length when idle; a countdown ring while running. */
+/** The Focus tab: a Focus / Timer switch that remembers the last side. */
 export function TimerPage() {
+  const t = useT();
+  const side = useStore((s) => s.focus.side);
+  const setSide = useStore((s) => s.focusSetSide);
+  return (
+    <div className="space-y-6 pb-24">
+      <h1 className="sr-only">{t('nav.timer')}</h1>
+      <div className="pt-6">
+        <Segmented
+          value={side}
+          onChange={setSide}
+          label={t('nav.timer')}
+          options={[
+            { value: 'focus', label: t('focus.side.focus') },
+            { value: 'timer', label: t('focus.side.timer') },
+          ]}
+        />
+      </div>
+      {side === 'focus' ? <FocusPane /> : <TimerPane />}
+    </div>
+  );
+}
+
+/** Today's activities, or the running one. Opening it checks in a forgotten clock. */
+function FocusPane() {
+  const running = useStore((s) => s.focus.run != null);
+  const checkIn = useStore((s) => s.focusCheckIn);
+  const activityId = useStore((s) => s.focus.run?.activityId);
+  useEffect(() => {
+    checkIn();
+  }, [checkIn]);
+  return running ? <FocusRunning key={activityId} /> : <FocusToday />;
+}
+
+/** Presets and a custom length when idle; a countdown ring while running. */
+function TimerPane() {
   const t = useT();
   const endsAt = useStore((s) => s.timerEndsAt);
   const duration = useStore((s) => s.timerDurationMs);
@@ -41,9 +78,7 @@ export function TimerPage() {
   const end = endsAt != null ? new Date(endsAt) : null;
 
   return (
-    <div className="space-y-6 pb-24">
-      <h1 className="pt-6 text-[1.75rem] font-semibold tracking-tight">{t('timer.title')}</h1>
-
+    <div className="space-y-6">
       {view && end ? (
         <div className="flex flex-col items-center gap-6 pt-4">
           <div className="relative grid h-64 w-64 place-items-center">
