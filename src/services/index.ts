@@ -6,6 +6,7 @@ export { alarmScheduler, AlarmScheduler } from './alarmScheduler';
 export type { DueEvent, SchedulerState, SchedulerLike } from './alarmScheduler';
 export { nativeAlarmScheduler } from './nativeAlarmScheduler';
 export { scheduler } from './scheduler';
+export { focusNotifications, FOCUS_ID_BASE, isFocusNotifId, plannedFocusNotifications } from './focusNotifications';
 export { isNativeApp } from './platform';
 export {
   AlarmClock,

@@ -10,8 +10,11 @@ import {
   notificationService,
   storageService,
   closeNativeAlarmScreen,
+  focusNotifications,
   type DueEvent,
 } from '@/services';
+import { App as CapApp } from '@capacitor/app';
+import { formatAlarmTime } from '@/utils/time';
 import { upcomingEvents } from '@/utils/schedule';
 import { resolveWallpaper } from '@/data/wallpapers';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
@@ -161,6 +164,45 @@ export default function App() {
       scheduler.stop();
     };
   }, [beginRing]);
+
+  /* ---------------------------------------------------------------- focus */
+  useEffect(() => {
+    // A free clock nobody answered is stopped at its check-in point; say so.
+    const catchUp = () => {
+      const before = useStore.getState();
+      const name = before.focus.activities.find((a) => a.id === before.focus.run?.activityId)?.name;
+      const stoppedAt = before.focusCatchUp();
+      if (stoppedAt === undefined || !name) return;
+      const d = new Date(stoppedAt);
+      before.toast(`${name} stopped at ${formatAlarmTime(d.getHours(), d.getMinutes(), before.settings.hour24)}, no reply`);
+    };
+    catchUp();
+    const resume = CapApp.addListener('resume', catchUp).catch(() => null);
+
+    void focusNotifications.start(
+      () => {
+        const s = useStore.getState();
+        return { focus: s.focus, hour24: s.settings.hour24 };
+      },
+      (onChange) =>
+        useStore.subscribe(
+          (s) => [s.focus.run, s.focus.activities, s.settings.hour24] as const,
+          onChange,
+          { equalityFn: (a, b) => a.every((v, i) => v === b[i]) },
+        ),
+      {
+        onOpen: () => {
+          useStore.getState().focusSetSide('focus');
+          window.location.hash = '#/timer';
+        },
+      },
+    );
+
+    return () => {
+      void resume.then((h) => h?.remove());
+      focusNotifications.stop();
+    };
+  }, []);
 
   /* Timer. Natively it's a real alarm (nativeAlarmScheduler); here we only
      clear it once it's due. On the web it rings from here, whichever screen

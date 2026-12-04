@@ -4,6 +4,7 @@ import { scheduleSet } from '@/utils/schedule';
 import { minuteKey } from '@/utils/time';
 import { AlarmClock, type AlarmFiredEvent } from './nativeAlarm';
 import { audioService } from './audioService';
+import { isFocusNotifId } from './focusNotifications';
 import type { Alarm } from '@/types';
 import type { DueEvent, SchedulerLike, SchedulerState } from './alarmScheduler';
 
@@ -239,10 +240,14 @@ class NativeAlarmScheduler implements SchedulerLike {
     // (which is what the old order did) deleted the very notifications it had
     // just scheduled, so a failed native schedule left no alarm at all.
     try {
-      const pending = await LocalNotifications.getPending();
-      if (pending.notifications.length) {
+      // Focus tracker notifications have their own id range and their own
+      // booking (focusNotifications); never cancel those here.
+      const pending = (await LocalNotifications.getPending()).notifications.filter(
+        (n) => !isFocusNotifId(n.id),
+      );
+      if (pending.length) {
         await LocalNotifications.cancel({
-          notifications: pending.notifications.map((n) => ({ id: n.id })),
+          notifications: pending.map((n) => ({ id: n.id })),
         });
       }
       const notifications = [
