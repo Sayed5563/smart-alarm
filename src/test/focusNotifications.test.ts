@@ -60,6 +60,8 @@ function withRun(run: FocusRun | null, over: Partial<FocusState> = {}): FocusSta
 }
 
 afterEach(() => {
+  nativeAlarmScheduler.stop();
+  nativeAlarmScheduler.onFocusTap(null);
   vi.useRealTimers();
   vi.clearAllMocks();
   ln.pending = [];
@@ -198,6 +200,61 @@ describe('alarm scheduler and focus notifications', () => {
     ln.listeners.get('localNotificationActionPerformed')?.({ actionId: 'tap', notification: n });
     expect(onDue).not.toHaveBeenCalled();
     nativeAlarmScheduler.stop();
+  });
+});
+
+describe('one tap listener for alarms and focus', () => {
+  it('routes a focus tap and an alarm tap through the single listener', async () => {
+    const onDue = vi.fn();
+    const focusTap = vi.fn();
+    nativeAlarmScheduler.configure(
+      () => ({ alarms: [], settings: DEFAULT_SETTINGS, activeAlarmIds: null, timerEndsAt: null }),
+      onDue,
+    );
+    nativeAlarmScheduler.onFocusTap(focusTap);
+    await nativeAlarmScheduler.start();
+    const svc = new FocusNotifications();
+    await svc.start(() => ({ focus: withRun(null), hour24: true }), () => () => {}, { native: true });
+
+    const registrations = vi
+      .mocked(LocalNotifications.addListener)
+      .mock.calls.filter(([name]) => name === 'localNotificationActionPerformed');
+    expect(registrations).toHaveLength(1);
+
+    const tap = ln.listeners.get('localNotificationActionPerformed')!;
+    tap({ actionId: 'tap', notification: { id: FOCUS_ID_BASE, title: '', body: '', extra: { focus: true } } });
+    expect(focusTap).toHaveBeenCalledTimes(1);
+    expect(onDue).not.toHaveBeenCalled();
+
+    const at = Date.now() + 60_000;
+    tap({
+      actionId: 'tap',
+      notification: { id: 42, title: '', body: '', extra: { alarmId: 'a1', kind: 'pre-alarm', at, firedKey: `a1:pre:${at}` } },
+    });
+    expect(onDue).toHaveBeenCalledTimes(1);
+    expect(onDue).toHaveBeenCalledWith(expect.objectContaining({ alarmId: 'a1', kind: 'pre-alarm' }));
+    expect(focusTap).toHaveBeenCalledTimes(1);
+
+    svc.stop();
+    nativeAlarmScheduler.stop();
+    nativeAlarmScheduler.onFocusTap(null);
+  });
+
+  it('keeps a focus tap that arrives before the handler is set', async () => {
+    nativeAlarmScheduler.configure(
+      () => ({ alarms: [], settings: DEFAULT_SETTINGS, activeAlarmIds: null, timerEndsAt: null }),
+      () => {},
+    );
+    await nativeAlarmScheduler.start();
+    ln.listeners.get('localNotificationActionPerformed')!({
+      actionId: 'tap',
+      notification: { id: FOCUS_ID_BASE + 1, title: '', body: '', extra: { focus: true } },
+    });
+    const focusTap = vi.fn();
+    nativeAlarmScheduler.onFocusTap(focusTap);
+    expect(focusTap).toHaveBeenCalledTimes(1);
+    nativeAlarmScheduler.stop();
+    nativeAlarmScheduler.onFocusTap(null);
   });
 });
 

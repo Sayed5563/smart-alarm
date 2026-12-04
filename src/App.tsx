@@ -11,6 +11,7 @@ import {
   storageService,
   closeNativeAlarmScreen,
   focusNotifications,
+  nativeAlarmScheduler,
   type DueEvent,
 } from '@/services';
 import { App as CapApp } from '@capacitor/app';
@@ -190,17 +191,16 @@ export default function App() {
           onChange,
           { equalityFn: (a, b) => a.every((v, i) => v === b[i]) },
         ),
-      {
-        onOpen: () => {
-          useStore.getState().focusSetSide('focus');
-          window.location.hash = '#/timer';
-        },
-      },
     );
+    nativeAlarmScheduler.onFocusTap(() => {
+      useStore.getState().focusSetSide('focus');
+      window.location.hash = '#/timer';
+    });
 
     return () => {
       void resume.then((h) => h?.remove());
       focusNotifications.stop();
+      nativeAlarmScheduler.onFocusTap(null);
     };
   }, []);
 

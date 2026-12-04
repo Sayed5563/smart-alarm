@@ -84,20 +84,20 @@ type Snapshot = { focus: FocusState; hour24: boolean };
 export class FocusNotifications {
   private getState: (() => Snapshot) | null = null;
   private unsub: (() => void) | null = null;
-  private listener: { remove: () => Promise<void> } | null = null;
   private timer = 0;
   /** Every rebook runs after the previous one, so cancel/schedule pairs never interleave. */
   private chain: Promise<void> = Promise.resolve();
 
   /**
    * Native only. `subscribe` should call back when `focus.run`,
-   * `focus.activities` (or the 12/24h setting) change. `onOpen` runs when a
-   * Focus notification is tapped.
+   * `focus.activities` (or the 12/24h setting) change. Taps are routed by
+   * `nativeAlarmScheduler.onFocusTap`, which owns the one tap listener.
+   * Relies on `nativeAlarmScheduler.start()` having requested notification permission.
    */
   async start(
     getState: () => Snapshot,
     subscribe: (onChange: () => void) => () => void,
-    opts: { native?: boolean; onOpen?: () => void } = {},
+    opts: { native?: boolean } = {},
   ): Promise<void> {
     if (!(opts.native ?? isNativeApp) || this.getState) return;
     this.getState = getState;
@@ -121,21 +121,6 @@ export class FocusNotifications {
       /* best effort */
     }
 
-    if (opts.onOpen) {
-      const onOpen = opts.onOpen;
-      try {
-        const handle = await LocalNotifications.addListener('localNotificationActionPerformed', (e) => {
-          if (e.notification.extra?.focus === true) onOpen();
-        });
-        if (this.getState !== getState) {
-          void handle.remove();
-          return;
-        }
-        this.listener = handle;
-      } catch {
-        /* no tap handling, the app still opens */
-      }
-    }
     // stop() (or another start) ran while we were awaiting.
     if (this.getState !== getState) return;
 
@@ -147,8 +132,6 @@ export class FocusNotifications {
     window.clearTimeout(this.timer);
     this.unsub?.();
     this.unsub = null;
-    void this.listener?.remove();
-    this.listener = null;
     this.getState = null;
   }
 
